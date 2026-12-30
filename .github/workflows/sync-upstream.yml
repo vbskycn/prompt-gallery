@@ -1,0 +1,56 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    # 每日北京时间 03:00 自动执行（UTC+8 对应 UTC 19:00）
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync from lukaizj/prompt-gallery
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          # 默认使用内置 GITHUB_TOKEN；若未来上游新增工作流文件，可配置带 workflow 权限的 SYNC_TOKEN 秘钥
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Fetch and merge upstream changes
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          UPSTREAM_URL="https://github.com/lukaizj/prompt-gallery.git"
+          UPSTREAM_BRANCH="main"
+          TARGET_BRANCH="main"
+
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch --no-tags upstream "$UPSTREAM_BRANCH"
+
+          BEHIND_COUNT="$(git rev-list --count "HEAD..upstream/${UPSTREAM_BRANCH}")"
+          echo "上游新增提交数: ${BEHIND_COUNT}"
+
+          if [ "$BEHIND_COUNT" -eq 0 ]; then
+            echo "当前仓库已与上游保持同步，跳过推送。"
+            exit 0
+          fi
+
+          # 采用 merge 而非 rebase，保留本仓独有工作流文件并兼容默认 GITHUB_TOKEN 推送；冲突默认以上游为准
+          git merge --no-edit -X theirs "upstream/${UPSTREAM_BRANCH}" \
+            -m "chore: sync upstream lukaizj/prompt-gallery (${UPSTREAM_BRANCH})"
+
+          git push origin "HEAD:${TARGET_BRANCH}"
+          echo "已完成上游同步并推送至 ${TARGET_BRANCH}。"
